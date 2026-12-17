@@ -93,9 +93,84 @@ class EmacsGpui < Formula
       end
     end
     system "codesign", "-s", "-", "-f", emacs_bin if Hardware::CPU.arm?
+
+    app_dir = prefix/"Emacs.app"
+    contents = app_dir/"Contents"
+    macos_dir = contents/"MacOS"
+    resources_dir = contents/"Resources"
+    macos_dir.mkpath
+    resources_dir.mkpath
+
+    cp buildpath/"nextstep/Cocoa/Emacs.base/Contents/Resources/Emacs.icns", resources_dir/"Emacs.icns"
+    (contents/"PkgInfo").write "APPL????"
+    (contents/"Info.plist").write <<~XML
+      <?xml version="1.0" encoding="UTF-8"?>
+      <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+      <plist version="1.0">
+      <dict>
+        <key>CFBundleDevelopmentRegion</key>
+        <string>English</string>
+        <key>CFBundleDisplayName</key>
+        <string>Emacs</string>
+        <key>CFBundleExecutable</key>
+        <string>Emacs</string>
+        <key>CFBundleIconFile</key>
+        <string>Emacs.icns</string>
+        <key>CFBundleIdentifier</key>
+        <string>org.gnu.Emacs.gpui</string>
+        <key>CFBundleInfoDictionaryVersion</key>
+        <string>6.0</string>
+        <key>CFBundleName</key>
+        <string>Emacs</string>
+        <key>CFBundlePackageType</key>
+        <string>APPL</string>
+        <key>CFBundleShortVersionString</key>
+        <string>#{version}</string>
+        <key>CFBundleVersion</key>
+        <string>#{version}</string>
+        <key>LSApplicationCategoryType</key>
+        <string>public.app-category.developer-tools</string>
+        <key>NSHighResolutionCapable</key>
+        <true/>
+        <key>NSPrincipalClass</key>
+        <string>NSApplication</string>
+      </dict>
+      </plist>
+    XML
+
+    native_comp_env = if build.with? "native-comp"
+      "export LIBRARY_PATH=\"#{gcc_lib}:#{libgccjit_lib}${LIBRARY_PATH:+:$LIBRARY_PATH}\"\n"
+    else
+      ""
+    end
+
+    (macos_dir/"Emacs").write <<~SH
+      #!/bin/sh
+      export PATH="#{HOMEBREW_PREFIX}/bin:#{HOMEBREW_PREFIX}/sbin:$PATH"
+      #{native_comp_env}case "$1" in
+        -psn_*) shift ;;
+      esac
+      exec "#{opt_bin}/emacs" "$@"
+    SH
+    chmod 0755, macos_dir/"Emacs"
+  end
+
+  def caveats
+    <<~EOS
+      Emacs.app was installed to:
+        #{opt_prefix}/Emacs.app
+
+      To make it appear in Spotlight / Applications, create a Finder alias:
+        osascript -e 'tell application "Finder" to make alias file to POSIX file "#{opt_prefix}/Emacs.app" at POSIX file "/Applications"'
+
+      Or create a symlink (note Spotlight may not index symlinks):
+        ln -s #{opt_prefix}/Emacs.app /Applications/Emacs.app
+    EOS
   end
 
   test do
+    assert_predicate prefix/"Emacs.app/Contents/MacOS/Emacs", :executable?
+    assert_predicate prefix/"Emacs.app/Contents/Info.plist", :exist?
     assert_equal "4", shell_output("#{bin}/emacs --batch --eval='(princ (+ 2 2))'").strip
     assert_equal "t", shell_output("#{bin}/emacs --batch --eval='(princ (featurep (quote gpui)))'").strip
   end
