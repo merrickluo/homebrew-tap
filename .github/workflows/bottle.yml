@@ -41,9 +41,8 @@ jobs:
           tarball_url="https://github.com/merrickluo/emacs/archive/${sha}.tar.gz"
           curl -fsSL "$tarball_url" -o source.tar.gz
           tarball_sha256="$(sha256sum source.tar.gz | awk '{print $1}')"
-          short_sha="${sha:0:7}"
-          date_utc="$(date -u +%Y%m%d)"
-          version="32.0.50-${date_utc}.${short_sha}"
+          timestamp_utc="$(date -u +%Y%m%d%H%M%S)"
+          version="32.0.50-${timestamp_utc}"
           release_tag="emacs-gpui-${version}"
           {
             echo "sha=${sha}"
