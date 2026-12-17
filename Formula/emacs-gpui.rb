@@ -10,6 +10,7 @@ class EmacsGpui < Formula
   conflicts_with "emacs", because: "both install 'emacs' binaries"
 
   option "without-native-comp", "Build without native compilation"
+  option "with-native-comp-aot", "Ahead-of-time native-compile all bundled Lisp files (slow on macOS)"
 
   depends_on "autoconf" => :build
   depends_on "automake" => :build
@@ -29,7 +30,7 @@ class EmacsGpui < Formula
   depends_on "tree-sitter"
   depends_on "webp"
 
-  if build.with? "native-comp"
+  if build.with?("native-comp") || build.with?("native-comp-aot")
     depends_on "gcc"
     depends_on "libgccjit"
   end
@@ -60,7 +61,9 @@ class EmacsGpui < Formula
       --with-xml2
     ]
 
-    if build.with? "native-comp"
+    use_native_comp = build.with?("native-comp") || build.with?("native-comp-aot")
+
+    if use_native_comp
       gcc_ver_major = (Formula["gcc"].any_installed_version || Formula["gcc"].version).major
       gcc_lib = Formula["gcc"].opt_lib/"gcc/#{gcc_ver_major}"
       libgccjit_lib = Formula["libgccjit"].opt_lib/"gcc/#{gcc_ver_major}"
@@ -73,7 +76,11 @@ class EmacsGpui < Formula
       ENV.append_path "LIBRARY_PATH", libgccjit_lib
       ENV.append_path "LIBRARY_PATH", "#{MacOS.sdk_path}/usr/lib"
 
-      args << "--with-native-compilation=aot"
+      args << if build.with?("native-comp-aot")
+        "--with-native-compilation=aot"
+      else
+        "--with-native-compilation"
+      end
     else
       args << "--without-native-compilation"
     end
@@ -92,7 +99,10 @@ class EmacsGpui < Formula
         system "install_name_tool", "-delete_rpath", rp, emacs_bin
       end
     end
-    system "codesign", "-s", "-", "-f", emacs_bin if Hardware::CPU.arm?
+    if Hardware::CPU.arm?
+      system "codesign", "-s", "-", "-f", emacs_bin
+      system "codesign", "-s", "-", "-f", lib/"libemacs_gpui.dylib"
+    end
 
     app_dir = prefix/"Emacs.app"
     contents = app_dir/"Contents"
@@ -138,7 +148,7 @@ class EmacsGpui < Formula
       </plist>
     XML
 
-    native_comp_env = if build.with? "native-comp"
+    native_comp_env = if use_native_comp
       "export LIBRARY_PATH=\"#{gcc_lib}:#{libgccjit_lib}${LIBRARY_PATH:+:$LIBRARY_PATH}\"\n"
     else
       ""

@@ -7,19 +7,30 @@ Homebrew tap for [`merrickluo/emacs`](https://github.com/merrickluo/emacs) (`fea
 
 ## Install (macOS)
 
+Install the latest bottled build (JIT native compilation enabled by default):
+
+```sh
+brew install merrickluo/tap/emacs-gpui
+```
+
+Or build from `HEAD`:
+
 ```sh
 brew install --HEAD merrickluo/tap/emacs-gpui
 ```
 
-To build without native compilation:
+Source build options:
 
 ```sh
-brew install --HEAD --without-native-comp merrickluo/tap/emacs-gpui
+brew install --HEAD --with-native-comp-aot merrickluo/tap/emacs-gpui # full AOT (slow)
+brew install --HEAD --without-native-comp merrickluo/tap/emacs-gpui # disable native-comp
 ```
 
 ## Upgrade
 
 ```sh
+brew update && brew upgrade emacs-gpui
+# or for HEAD installs:
 brew upgrade --fetch-HEAD emacs-gpui
 ```
 

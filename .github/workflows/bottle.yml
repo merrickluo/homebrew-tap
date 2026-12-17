@@ -1,0 +1,256 @@
+name: Build Homebrew Bottles
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "merrickluo/emacs branch, tag, or commit SHA"
+        required: true
+        default: "feature/gpui"
+        type: string
+      dry_run:
+        description: "Build and test bottles without publishing a release or pushing Formula changes"
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.meta.outputs.sha }}
+      tarball_url: ${{ steps.meta.outputs.tarball_url }}
+      tarball_sha256: ${{ steps.meta.outputs.tarball_sha256 }}
+      version: ${{ steps.meta.outputs.version }}
+      release_tag: ${{ steps.meta.outputs.release_tag }}
+
+    steps:
+      - name: Resolve source revision and tarball SHA256
+        id: meta
+        env:
+          INPUT_REF: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          sha="$(git ls-remote https://github.com/merrickluo/emacs.git "$INPUT_REF" | awk 'NR==1{print $1}')"
+          if [ -z "$sha" ]; then
+            sha="$INPUT_REF"
+          fi
+          tarball_url="https://github.com/merrickluo/emacs/archive/${sha}.tar.gz"
+          curl -fsSL "$tarball_url" -o source.tar.gz
+          tarball_sha256="$(sha256sum source.tar.gz | awk '{print $1}')"
+          short_sha="${sha:0:7}"
+          date_utc="$(date -u +%Y%m%d)"
+          version="32.0.50-${date_utc}.${short_sha}"
+          release_tag="emacs-gpui-${version}"
+          {
+            echo "sha=${sha}"
+            echo "tarball_url=${tarball_url}"
+            echo "tarball_sha256=${tarball_sha256}"
+            echo "version=${version}"
+            echo "release_tag=${release_tag}"
+          } >> "$GITHUB_OUTPUT"
+
+  build-bottle:
+    needs: prepare
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-14]
+
+    steps:
+      - name: Checkout homebrew-tap
+        uses: actions/checkout@v4
+
+      - name: Update local formula to pinned tarball
+        env:
+          TARBALL_URL: ${{ needs.prepare.outputs.tarball_url }}
+          TARBALL_SHA256: ${{ needs.prepare.outputs.tarball_sha256 }}
+          FORMULA_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+
+          path = Path("Formula/emacs-gpui.rb")
+          text = path.read_text()
+
+          text = re.sub(
+              r'^  url .*\n(?:  sha256 .*\n)?',
+              f'  url "{os.environ["TARBALL_URL"]}"\n  sha256 "{os.environ["TARBALL_SHA256"]}"\n',
+              text,
+              count=1,
+              flags=re.M,
+          )
+          text = re.sub(
+              r'^  version .*$',
+              f'  version "{os.environ["FORMULA_VERSION"]}"',
+              text,
+              count=1,
+              flags=re.M,
+          )
+          text = re.sub(r'\n  bottle do\n.*?\n  end\n', '\n', text, flags=re.S)
+          path.write_text(text)
+          PY
+          ruby -c Formula/emacs-gpui.rb
+
+      - name: Install formula from local tap and build bottle
+        env:
+          HOMEBREW_NO_INSTALL_FROM_API: "1"
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          tap_dir="$(brew --repository)/Library/Taps/merrickluo"
+          mkdir -p "$tap_dir"
+          rm -rf "$tap_dir/homebrew-tap"
+          ln -s "$PWD" "$tap_dir/homebrew-tap"
+          brew install --verbose --build-bottle merrickluo/tap/emacs-gpui
+          brew test merrickluo/tap/emacs-gpui
+
+      - name: Bottle package
+        env:
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+        run: |
+          mkdir -p bottles
+          cd bottles
+          brew bottle --no-rebuild \
+            --root-url="https://github.com/merrickluo/homebrew-tap/releases/download/${RELEASE_TAG}" \
+            --json merrickluo/tap/emacs-gpui
+          python3 - <<'PY'
+          import glob, json
+          from pathlib import Path
+
+          for json_path in glob.glob("*.bottle.json"):
+              data = json.loads(Path(json_path).read_text())
+              for pkg in data.values():
+                  for tag_info in pkg.get("bottle", {}).get("tags", {}).values():
+                      local_name = Path(tag_info["local_filename"])
+                      target_name = Path(tag_info["filename"])
+                      if local_name.exists() and local_name != target_name:
+                          local_name.rename(target_name)
+          PY
+          ls -la
+
+      - name: Upload bottle artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: bottle-${{ matrix.os }}
+          path: bottles/*
+
+  publish:
+    needs: [prepare, build-bottle]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout homebrew-tap
+        uses: actions/checkout@v4
+
+      - name: Download bottle artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: bottle-*
+          path: bottles
+          merge-multiple: true
+
+      - name: Update Formula with pinned version and bottle block
+        env:
+          TARBALL_URL: ${{ needs.prepare.outputs.tarball_url }}
+          TARBALL_SHA256: ${{ needs.prepare.outputs.tarball_sha256 }}
+          FORMULA_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+        run: |
+          python3 - <<'PY'
+          import glob, json, os, re
+          from pathlib import Path
+
+          tags = {}
+          root_url = f'https://github.com/merrickluo/homebrew-tap/releases/download/{os.environ["RELEASE_TAG"]}'
+          for json_path in sorted(glob.glob("bottles/*.bottle.json")):
+              data = json.loads(Path(json_path).read_text())
+              for pkg in data.values():
+                  bottle = pkg.get("bottle", {})
+                  if bottle.get("root_url"):
+                      root_url = bottle["root_url"]
+                  for tag, info in bottle.get("tags", {}).items():
+                      tags[tag] = info
+
+          if not tags:
+              raise SystemExit("No bottle tags found in artifacts")
+
+          bottle_lines = [
+              "  bottle do",
+              f'    root_url "{root_url}"',
+          ]
+          for tag in sorted(tags):
+              info = tags[tag]
+              cellar = info.get("cellar", "")
+              if cellar in (":any", ":any_skip_relocation"):
+                  cellar_part = f"cellar: {cellar}, "
+              elif cellar in ("any", "any_skip_relocation"):
+                  cellar_part = f"cellar: :{cellar}, "
+              elif cellar and cellar != "/opt/homebrew/Cellar":
+                  cellar_part = f'cellar: "{cellar}", '
+              else:
+                  cellar_part = ""
+              bottle_lines.append(f'    sha256 {cellar_part}{tag}: "{info["sha256"]}"')
+          bottle_lines.append("  end")
+          bottle_block = "\n".join(bottle_lines)
+
+          formula_path = Path("Formula/emacs-gpui.rb")
+          text = formula_path.read_text()
+          text = re.sub(
+              r'^  url .*\n(?:  sha256 .*\n)?',
+              f'  url "{os.environ["TARBALL_URL"]}"\n  sha256 "{os.environ["TARBALL_SHA256"]}"\n',
+              text,
+              count=1,
+              flags=re.M,
+          )
+          text = re.sub(
+              r'^  version .*$',
+              f'  version "{os.environ["FORMULA_VERSION"]}"',
+              text,
+              count=1,
+              flags=re.M,
+          )
+          text = re.sub(r'\n  bottle do\n.*?\n  end\n', '\n', text, flags=re.S)
+          text = re.sub(
+              r'(^  head .*\n)',
+              rf'\1\n{bottle_block}\n',
+              text,
+              count=1,
+              flags=re.M,
+          )
+          formula_path.write_text(text)
+          PY
+          ruby -c Formula/emacs-gpui.rb
+
+      - name: Create GitHub Release with bottles
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+          FORMULA_VERSION: ${{ needs.prepare.outputs.version }}
+          SOURCE_SHA: ${{ needs.prepare.outputs.sha }}
+        run: |
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release delete "$RELEASE_TAG" --yes --cleanup-tag
+          fi
+          gh release create "$RELEASE_TAG" bottles/*.bottle.tar.gz \
+            --title "emacs-gpui ${FORMULA_VERSION}" \
+            --notes "Prebuilt macOS ARM bottles for merrickluo/emacs@${SOURCE_SHA}."
+
+      - name: Commit and push updated Formula
+        env:
+          FORMULA_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/emacs-gpui.rb
+          if git diff --cached --quiet; then
+            echo "Formula unchanged"
+          else
+            git commit -m "emacs-gpui: update bottle to ${FORMULA_VERSION}"
+            git push
+          fi
