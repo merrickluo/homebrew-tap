@@ -72,13 +72,32 @@ class EmacsGpui < Formula
 
     if use_native_comp
       gcc_ver_major = (Formula["gcc"].any_installed_version || Formula["gcc"].version).major
-      gcc_lib = Formula["gcc"].opt_lib/"gcc/#{gcc_ver_major}"
-      libgccjit_lib = Formula["libgccjit"].opt_lib/"gcc/#{gcc_ver_major}"
+      gcc_lib = Formula["gcc"].opt_lib/"gcc/current"
+      gcc_lib = Formula["gcc"].opt_lib/"gcc/#{gcc_ver_major}" unless gcc_lib.exist?
+      libgccjit_lib = Formula["libgccjit"].opt_lib/"gcc/current"
+      libgccjit_lib = Formula["libgccjit"].opt_lib/"gcc/#{gcc_ver_major}" unless libgccjit_lib.exist?
+
+      gcc_bin = Dir.glob("#{Formula["gcc"].opt_bin}/gcc-*")
+                   .select { |p| File.basename(p).match?(/\Agcc-\d+\z/) && File.executable?(p) }
+                   .max_by { |p| File.basename(p).delete_prefix("gcc-").to_i }
+      emutls_dir = nil
+      if gcc_bin
+        emutls_path = IO.popen([gcc_bin, "-print-file-name=libemutls_w.a"], err: File::NULL, &:read).strip
+        if emutls_path.include?("/") && File.file?(emutls_path)
+          emutls_dir = File.expand_path(File.dirname(emutls_path))
+        end
+      end
+      emutls_dir ||= begin
+        found = Dir.glob("#{Formula["gcc"].opt_lib}/gcc/current/gcc/*/*/libemutls_w.a").first ||
+                Dir.glob("#{Formula["gcc"].opt_lib}/gcc/*/gcc/*/*/libemutls_w.a").first
+        File.dirname(found) if found
+      end
 
       ENV.append "CFLAGS", "-I#{Formula["gcc"].opt_include}"
       ENV.append "CFLAGS", "-I#{Formula["libgccjit"].opt_include}"
       ENV.append "LDFLAGS", "-L#{gcc_lib}"
       ENV.append "LDFLAGS", "-L#{libgccjit_lib}"
+      ENV.append_path "LIBRARY_PATH", emutls_dir if emutls_dir
       ENV.append_path "LIBRARY_PATH", gcc_lib
       ENV.append_path "LIBRARY_PATH", libgccjit_lib
       ENV.append_path "LIBRARY_PATH", "#{MacOS.sdk_path}/usr/lib"
@@ -95,6 +114,63 @@ class EmacsGpui < Formula
     File.write "lisp/site-load.el", <<~LISP
       (setq exec-path (delete nil (mapcar (lambda (elt) (unless (string-match-p "Homebrew/shims" elt) elt)) exec-path)))
     LISP
+
+    if use_native_comp
+      gcc_opt_bin = Formula["gcc"].opt_bin
+      gcc_opt_lib = Formula["gcc"].opt_lib
+      libgccjit_opt_lib = Formula["libgccjit"].opt_lib
+
+      File.write "lisp/site-init.el", <<~LISP
+        ;;; site-init.el --- Homebrew native-comp setup -*- lexical-binding: t; no-byte-compile: t -*-
+
+        ;; Resolve GCC's libemutls_w.a directory dynamically when comp loads so
+        ;; prebuilt bottles work across macOS Darwin target triples and GCC
+        ;; version upgrades, including in `bin/emacs --batch -Q`.
+        (with-eval-after-load 'comp
+          (when (and (fboundp 'native-comp-available-p)
+                     (native-comp-available-p))
+            (let* ((default-directory "/")
+                   (gcc-bin-dir "#{gcc_opt_bin}")
+                   (gcc-lib-dir "#{gcc_opt_lib}")
+                   (libgccjit-lib-dir "#{libgccjit_opt_lib}")
+                   (gcc-candidates nil)
+                   (gcc nil)
+                   (emutls nil)
+                   (emutls-dir nil))
+              (dolist (p (file-expand-wildcards (concat gcc-bin-dir "/gcc-[0-9]*")))
+                (when (and (string-match-p "/gcc-[0-9]+\\\\'" p)
+                           (file-executable-p p))
+                  (push p gcc-candidates)))
+              (setq gcc (car (last (sort gcc-candidates #'string-version-lessp))))
+              (when gcc
+                (setq emutls
+                      (with-temp-buffer
+                        (when (eql 0 (ignore-errors
+                                       (call-process gcc nil t nil
+                                                     "-print-file-name=libemutls_w.a")))
+                          (string-trim (buffer-string))))))
+              (setq emutls-dir
+                    (or (when (and emutls
+                                   (string-match-p "/" emutls)
+                                   (file-exists-p emutls))
+                          (directory-file-name
+                           (expand-file-name (file-name-directory emutls))))
+                        (let ((found (or (car (file-expand-wildcards
+                                               (concat gcc-lib-dir "/gcc/current/gcc/*/*/libemutls_w.a")))
+                                         (car (file-expand-wildcards
+                                               (concat gcc-lib-dir "/gcc/*/gcc/*/*/libemutls_w.a"))))))
+                          (when found
+                            (directory-file-name
+                             (expand-file-name (file-name-directory found)))))))
+              (dolist (dir (list emutls-dir
+                                 (concat gcc-lib-dir "/gcc/current")
+                                 (concat libgccjit-lib-dir "/gcc/current")
+                                 "#{HOMEBREW_PREFIX}/lib/gcc/current"
+                                 "#{HOMEBREW_PREFIX}/lib"))
+                (when (and dir (file-directory-p dir))
+                  (add-to-list 'native-comp-driver-options (concat "-L" dir) t))))))
+      LISP
+    end
 
     system "./autogen.sh"
     system "./configure", *args
@@ -160,7 +236,40 @@ class EmacsGpui < Formula
     XML
 
     native_comp_env = if use_native_comp
-      "export LIBRARY_PATH=\"#{gcc_lib}:#{libgccjit_lib}${LIBRARY_PATH:+:$LIBRARY_PATH}\"\n"
+      <<~SH
+        _gcc_lib="#{Formula["gcc"].opt_lib}/gcc/current"
+        _libgccjit_lib="#{Formula["libgccjit"].opt_lib}/gcc/current"
+        _emutls_dir=""
+        for _gcc in "#{Formula["gcc"].opt_bin}"/gcc-[0-9]*; do
+          case "${_gcc##*/}" in
+            gcc-*[!0-9]*) continue ;;
+          esac
+          if [ -x "$_gcc" ]; then
+            _emutls_file="$("$_gcc" -print-file-name=libemutls_w.a 2>/dev/null)"
+            case "$_emutls_file" in
+              */*)
+                if [ -f "$_emutls_file" ]; then
+                  _emutls_dir="$(cd "$(dirname "$_emutls_file")" && pwd)"
+                  break
+                fi
+                ;;
+            esac
+          fi
+        done
+        if [ -z "$_emutls_dir" ]; then
+          for _f in "$_gcc_lib"/gcc/*/*/libemutls_w.a "#{Formula["gcc"].opt_lib}"/gcc/*/gcc/*/*/libemutls_w.a; do
+            if [ -f "$_f" ]; then
+              _emutls_dir="$(dirname "$_f")"
+              break
+            fi
+          done
+        fi
+        _nc_lib_path="$_gcc_lib:$_libgccjit_lib"
+        if [ -n "$_emutls_dir" ]; then
+          _nc_lib_path="$_emutls_dir:$_nc_lib_path"
+        fi
+        export LIBRARY_PATH="${_nc_lib_path}${LIBRARY_PATH:+:$LIBRARY_PATH}"
+      SH
     else
       ""
     end
@@ -194,5 +303,36 @@ class EmacsGpui < Formula
     assert_predicate prefix/"Emacs.app/Contents/Info.plist", :exist?
     assert_equal "4", shell_output("#{bin}/emacs --batch --eval='(princ (+ 2 2))'").strip
     assert_equal "t", shell_output("#{bin}/emacs --batch --eval='(princ (featurep (quote gpui)))'").strip
+
+    if shell_output("#{bin}/emacs -Q --batch --eval='(princ (and (fboundp (quote native-comp-available-p)) (native-comp-available-p)))'").strip == "t"
+      driver_check = <<~LISP
+        (progn
+          (require (quote comp))
+          (let ((found nil))
+            (dolist (opt native-comp-driver-options)
+              (when (and (string-prefix-p "-L" opt)
+                         (file-exists-p (expand-file-name "libemutls_w.a" (substring opt 2))))
+                (setq found t)))
+            (unless found
+              (error "No -L dir with libemutls_w.a in native-comp-driver-options: %S"
+                     native-comp-driver-options))))
+      LISP
+      system "env", "-u", "LIBRARY_PATH", bin/"emacs", "-Q", "--batch", "--eval", driver_check
+
+      (testpath/"nc-test.el").write <<~LISP
+        ;;; -*- lexical-binding: t; -*-
+        (defun emacs-gpui-nc-test (x)
+          (+ x 1))
+      LISP
+      eln_cache = testpath/"eln-cache"
+      eln_cache.mkpath
+      compile_expr = <<~LISP
+        (progn
+          (setq native-comp-eln-load-path (list "#{eln_cache}/"))
+          (native-compile "#{testpath}/nc-test.el" "#{testpath}/nc-test.eln"))
+      LISP
+      system "env", "-u", "LIBRARY_PATH", bin/"emacs", "-Q", "--batch", "--eval", compile_expr
+      assert_predicate testpath/"nc-test.eln", :exist?
+    end
   end
 end
