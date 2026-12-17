@@ -41,6 +41,7 @@ class EmacsGpui < Formula
 
   def install
     args = %W[
+      --disable-build-details
       --disable-silent-rules
       --enable-locallisppath=#{HOMEBREW_PREFIX}/share/emacs/site-lisp
       --infodir=#{info}/emacs
@@ -84,6 +85,10 @@ class EmacsGpui < Formula
     else
       args << "--without-native-compilation"
     end
+
+    File.write "lisp/site-load.el", <<~LISP
+      (setq exec-path (delete nil (mapcar (lambda (elt) (unless (string-match-p "Homebrew/shims" elt) elt)) exec-path)))
+    LISP
 
     system "./autogen.sh"
     system "./configure", *args
