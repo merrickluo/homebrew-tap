@@ -3,14 +3,15 @@ class EmacsGpui < Formula
   homepage "https://github.com/merrickluo/emacs"
   url "https://github.com/merrickluo/emacs/archive/e347f9901dbc1d73ea0948c64a0a751924fa7148.tar.gz"
   sha256 "d7d74e50297c61b794b3838b0e7f0d83db0ff80fac51871de5cc59110aa9a700"
-  version "32.0.50-20261218034225"
+  version "32.0.50-20261218045339"
   license "GPL-3.0-or-later"
   head "https://github.com/merrickluo/emacs.git", branch: "feature/gpui"
 
   bottle do
-    root_url "https://github.com/merrickluo/homebrew-tap/releases/download/emacs-gpui-32.0.50-20261218034225"
-    sha256 arm64_sequoia: "54dc7b4eeba33929e5becdc53be0794ba3fb2c31d74455c037e884e6295e2f12"
+    root_url "https://github.com/merrickluo/homebrew-tap/releases/download/emacs-gpui-32.0.50-20261218045339"
+    sha256 arm64_sequoia: "765e67be023382a6c17b942bc9d46e6808037e43c874ec15fe32606a50e85908"
   end
+
 
 
 
