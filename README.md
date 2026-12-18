@@ -7,13 +7,13 @@ Homebrew tap for [`merrickluo/emacs`](https://github.com/merrickluo/emacs) (`fea
 
 ## Install (macOS)
 
-Install the latest bottled build (JIT native compilation enabled by default):
+Install the latest bottled build (full AOT native compilation):
 
 ```sh
 brew install merrickluo/tap/emacs-gpui
 ```
 
-Or build from `HEAD`:
+Or build from `HEAD` (JIT native compilation by default):
 
 ```sh
 brew install --HEAD merrickluo/tap/emacs-gpui

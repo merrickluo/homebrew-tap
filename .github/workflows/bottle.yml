@@ -105,7 +105,7 @@ jobs:
           mkdir -p "$tap_dir"
           rm -rf "$tap_dir/homebrew-tap"
           ln -s "$PWD" "$tap_dir/homebrew-tap"
-          brew install --verbose --build-bottle merrickluo/tap/emacs-gpui
+          brew install --verbose --build-bottle --with-native-comp-aot merrickluo/tap/emacs-gpui
           brew test merrickluo/tap/emacs-gpui
 
       - name: Bottle package
