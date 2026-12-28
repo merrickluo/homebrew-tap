@@ -1,16 +1,17 @@
 class EmacsGpui < Formula
   desc "GNU Emacs with an experimental GPUI (Rust) graphical frontend"
   homepage "https://github.com/merrickluo/emacs"
-  url "https://github.com/merrickluo/emacs/archive/66cfbf3ef34882e847ada5da13c7c241858bbc51.tar.gz"
-  sha256 "29d7b19609f277059afe8a3a49428f123accc633ccb58842936c87cc4167aa4d"
-  version "32.0.50-20261228045644"
+  url "https://github.com/merrickluo/emacs/archive/72451c0f68be5227038ad28bd43fc05bb787087d.tar.gz"
+  sha256 "99869203b6086c45a34abfa6c1d767b3455910380766d8a0bac25272d485d78f"
+  version "32.0.50-20261228142221"
   license "GPL-3.0-or-later"
   head "https://github.com/merrickluo/emacs.git", branch: "feature/gpui"
 
   bottle do
-    root_url "https://github.com/merrickluo/homebrew-tap/releases/download/emacs-gpui-32.0.50-20261228045644"
-    sha256 arm64_sequoia: "645be41eed241a5e3473d76cd2448631dd3ce3a4f1d8b919fe8793719f6f833b"
+    root_url "https://github.com/merrickluo/homebrew-tap/releases/download/emacs-gpui-32.0.50-20261228142221"
+    sha256 arm64_sequoia: "b2cbd8db18e411bd464fab8fa11512ffef18958309e48e39d219be2f1bf860cf"
   end
+
 
 
 
