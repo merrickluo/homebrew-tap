@@ -34,16 +34,26 @@ jobs:
           INPUT_REF: ${{ inputs.ref }}
         run: |
           set -euo pipefail
-          sha="$(git ls-remote https://github.com/merrickluo/emacs.git "$INPUT_REF" | awk 'NR==1{print $1}')"
-          if [ -z "$sha" ]; then
-            sha="$INPUT_REF"
+          tag_sha=""
+          if [[ "$INPUT_REF" == emacs-gpui-* ]]; then
+            tag_sha="$(git ls-remote https://github.com/merrickluo/emacs.git "refs/tags/${INPUT_REF}" "refs/tags/${INPUT_REF}^{}" | tail -n 1 | awk '{print $1}')"
+          fi
+          if [ -n "$tag_sha" ]; then
+            sha="$tag_sha"
+            release_tag="$INPUT_REF"
+            version="${INPUT_REF#emacs-gpui-}"
+          else
+            sha="$(git ls-remote https://github.com/merrickluo/emacs.git "$INPUT_REF" | awk 'NR==1{print $1}')"
+            if [ -z "$sha" ]; then
+              sha="$INPUT_REF"
+            fi
+            timestamp_utc="$(date -u +%Y%m%d%H%M%S)"
+            version="32.0.50-${timestamp_utc}"
+            release_tag="emacs-gpui-${version}"
           fi
           tarball_url="https://github.com/merrickluo/emacs/archive/${sha}.tar.gz"
           curl -fsSL "$tarball_url" -o source.tar.gz
           tarball_sha256="$(sha256sum source.tar.gz | awk '{print $1}')"
-          timestamp_utc="$(date -u +%Y%m%d%H%M%S)"
-          version="32.0.50-${timestamp_utc}"
-          release_tag="emacs-gpui-${version}"
           {
             echo "sha=${sha}"
             echo "tarball_url=${tarball_url}"
